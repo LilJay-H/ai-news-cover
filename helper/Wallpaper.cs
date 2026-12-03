@@ -95,6 +95,16 @@ class WallpaperWindow : NativeWindow
             widget = IntPtr.Zero;
             host.OnPageReady(this);
         };
+        // 网页告诉我们当前纸面底色（"bg:rgb(r, g, b)"）：设成默认底色，休眠醒来的第一帧和纸色一致
+        wv.WebMessageReceived += delegate (object s, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            if (!e.Source.StartsWith(WallpaperHost.PageOrigin + "/", StringComparison.OrdinalIgnoreCase)) return;
+            string m;
+            try { m = e.TryGetWebMessageAsString(); } catch { return; }
+            Color c;
+            if (m != null && m.StartsWith("bg:") && TryParseCssRgb(m.Substring(3), out c))
+                try { Ctl.DefaultBackgroundColor = c; } catch { }
+        };
         wv.ProcessFailed += delegate (object s, CoreWebView2ProcessFailedEventArgs e)
         {
             // 渲染进程崩了：重新载入一次
@@ -102,6 +112,26 @@ class WallpaperWindow : NativeWindow
                 try { wv.Reload(); } catch { }
         };
         wv.Navigate(WallpaperHost.PageOrigin + "/index.html");
+    }
+
+    /// <summary>解析 getComputedStyle 给出的 "rgb(r, g, b)" / "rgba(r, g, b, a)"；WebView2 底色只支持不透明，透明度一律当 255</summary>
+    static bool TryParseCssRgb(string s, out Color c)
+    {
+        c = Color.Empty;
+        s = s.Trim();
+        int open = s.IndexOf('('), close = s.LastIndexOf(')');
+        if (open < 0 || close <= open || !s.StartsWith("rgb")) return false;
+        string[] p = s.Substring(open + 1, close - open - 1).Split(',');
+        if (p.Length < 3) return false;
+        int[] v = new int[3];
+        for (int i = 0; i < 3; i++)
+        {
+            double d;
+            if (!double.TryParse(p[i].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d) || d < 0 || d > 255) return false;
+            v[i] = (int)Math.Round(d);
+        }
+        c = Color.FromArgb(255, v[0], v[1], v[2]);
+        return true;
     }
 
     /// <summary>网页的鼠标窗口（WebView2 里 Chromium 的渲染窗口），消息要发给它</summary>
@@ -138,6 +168,8 @@ class WallpaperWindow : NativeWindow
         {
             if (Ctl.IsVisible && !suspended) return;
             suspended = false;
+            // 先把网页叫醒再显示：显示出来的第一帧就是醒着的网页（露出的底色是网页报来的纸色）
+            try { if (Ctl.CoreWebView2.IsSuspended) Ctl.CoreWebView2.Resume(); } catch { }
             Ctl.IsVisible = true;
             try { Ctl.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; } catch { }
         }
@@ -260,7 +292,12 @@ class WallpaperHost
     // 鼠标转发的状态
     WallpaperWindow hoverWin;
     Native.POINT lastPt = new Native.POINT(int.MinValue, int.MinValue);
+    Native.POINT lastHitPt = new Native.POINT(int.MinValue, int.MinValue);
+    int lastHitTick;
+    bool lastOnDesktop;
     bool leftDown;
+    IntPtr downWin;   // 左键按下时转发到的窗口，松开一定补给它
+    IntPtr downLp;    // 按下时的客户区坐标
 
     public void OpenExternal(string url)
     {
@@ -294,7 +331,7 @@ class WallpaperHost
     public async Task Start()
     {
         locked = SessionLocked();
-        Log.Write("启动：Windows " + Environment.OSVersion.Version + "，锁屏=" + locked + "，WebView2 " + Opener.RuntimeVersion());
+        Log.Write("启动：Windows " + Environment.OSVersion.Version + "，锁屏=" + locked + "，WebView2 " + Installer.RuntimeVersion());
         CoreWebView2Environment.SetLoaderDllFolderPath(LoaderDir);
         CoreWebView2EnvironmentOptions opt = new CoreWebView2EnvironmentOptions();
         opt.Language = "zh-CN";
@@ -434,6 +471,13 @@ class WallpaperHost
 
     void UpdateRunning()
     {
+        if (locked || sleeping)
+        {
+            string reason = locked ? "锁屏" : "睡眠";
+            foreach (WallpaperWindow w in windows) w.SetRunning(false, reason);
+            if (windows.Count > 0 && Paused != null) Paused();
+            return;
+        }
         bool busy = false;
         int st;
         if (Native.SHQueryUserNotificationState(out st) == 0 && (st == 3 || st == 4)) busy = true; // D3D 全屏 / 演示模式
@@ -456,7 +500,7 @@ class WallpaperHost
             if (!hidden) w.CoveredSince = DateTime.MaxValue;
             else if (w.CoveredSince == DateTime.MaxValue) w.CoveredSince = now;
             bool longHidden = hidden && (now - w.CoveredSince).TotalSeconds >= 20;
-            string why = locked ? "锁屏" : sleeping ? "睡眠" : full ? "全屏程序" : longHidden ? "被窗口挡住" : "正常";
+            string why = full ? "全屏程序" : longHidden ? "被窗口挡住" : "正常";
             w.SetRunning(why == "正常", why);
             if (why == "正常") anyRunning = true;
         }
@@ -516,10 +560,33 @@ class WallpaperHost
         lastPt = pt;
         bool live = false;
         try { live = w != null && w.Ready && w.Alive && w.Ctl.IsVisible; } catch { }
-        if (!live || !layer.IsDesktopAt(pt, ours))
+        bool onDesktop = false;
+        if (live)
         {
+            int tick = Environment.TickCount;
+            bool needCheck = (flags & 3) != 0 || (flags & 0x400) != 0 || leftDown
+                || unchecked(tick - lastHitTick) >= 50
+                || Math.Abs(pt.X - lastHitPt.X) > 16 || Math.Abs(pt.Y - lastHitPt.Y) > 16;
+            if (needCheck)
+            {
+                lastOnDesktop = layer.IsDesktopAt(pt, ours);
+                lastHitPt = pt;
+                lastHitTick = tick;
+            }
+            onDesktop = lastOnDesktop;
+        }
+        if (!live || !onDesktop)
+        {
+            // 按下转发过、松开时光标已不在桌面上（例如外链打开的浏览器弹到前台挡住了光标）：
+            // 必须给按下时那个窗口补一个松开，坐标用按下时的位置；否则 Chromium 一直以为左键按着，
+            // 回到桌面后补出来的松开会在新位置生成一次 click，再开一个链接。
+            if ((flags & 2) != 0 && leftDown)
+            {
+                leftDown = false;
+                if (downWin != IntPtr.Zero) Native.PostMessage(downWin, 0x0202, IntPtr.Zero, downLp);
+                downWin = IntPtr.Zero;
+            }
             Leave();
-            if ((flags & 2) != 0) leftDown = false;
             return;
         }
         IntPtr wd = w.Widget;
@@ -532,12 +599,17 @@ class WallpaperHost
         if ((flags & 1) != 0 && !DesktopLayer.IsIconAt(pt)) // 左键按下（按在图标上时不转发，交给桌面）
         {
             leftDown = true;
+            downWin = wd;
+            downLp = lp;
             Native.PostMessage(wd, 0x0201, (IntPtr)1, lp);
         }
         if ((flags & 2) != 0 && leftDown)
         {
             leftDown = false;
-            Native.PostMessage(wd, 0x0202, IntPtr.Zero, lp);
+            // 按下和松开不在同一块屏时，松开仍送回按下的那个窗口
+            if (downWin != IntPtr.Zero && downWin != wd) Native.PostMessage(downWin, 0x0202, IntPtr.Zero, downLp);
+            else Native.PostMessage(wd, 0x0202, IntPtr.Zero, lp);
+            downWin = IntPtr.Zero;
         }
         if ((flags & 0x400) != 0 && wheel != 0) // 滚轮：lParam 用屏幕坐标
             Native.PostMessage(wd, 0x020A, (IntPtr)(wheel << 16), MakeL(pt.X, pt.Y));

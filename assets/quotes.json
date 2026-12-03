@@ -3,9 +3,9 @@
   "updatedAt": "2026-11-07",
   "principle": "要么有趣，要么有意义；共同点是让人有启发、愿意想一想。偏科技与现代，少放计算机圈内话题；每句都要有可查的出处，查不到原始出处的流传名言不收。",
   "rotation": {
-    "slotHours": 1,
-    "noRepeatWithinHours": 12,
-    "rule": "slot = floor(本地时间自纪元起的小时数 / slotHours)；cycle = floor(slot / quotes.length)。每个 cycle 以 cycle 为随机种子，先在各类别内部做确定性洗牌，再按“剩余数量加权交错”拼成一轮顺序（每次从剩余最多且不同于上一句的类别里取），保证相邻两句不同类、一轮内不重复。跨轮交界：新一轮的前 noRepeatWithinHours 句不得与上一轮最后 noRepeatWithinHours 句重复（冲突时与本轮后段第一个不冲突且类别合规的句子交换），并保持与上一轮最后一句不同类。当前句 = 本轮顺序[slot % quotes.length]。同一时刻所有设备显示同一句。2026-11-09 由每 4 小时改为每 1 小时。",
+    "slotMinutes": 15,
+    "noRepeatWithinHours": 3,
+    "rule": "slot = floor(本地时间自纪元起的分钟数 / slotMinutes)；cycle = floor(slot / quotes.length)。每个 cycle 以 cycle 为随机种子，先在各类别内部做确定性洗牌，再按“剩余数量加权交错”拼成一轮顺序（每次从剩余最多且不同于上一句的类别里取），保证相邻两句不同类、一轮内不重复。跨轮交界：新一轮的前 noRepeatWithinHours×60/slotMinutes 句不得与上一轮最后同样多句重复（冲突时与本轮后段第一个不冲突且类别合规的句子交换），并保持与上一轮最后一句不同类。当前句 = 本轮顺序[slot % quotes.length]。同一时刻所有设备显示同一句。2026-11-09 由每 4 小时改为每 1 小时；2026-12-03 改为每 15 分钟，跨轮不重复窗口由 12 小时改为 3 小时。",
     "showCategoryOnWallpaper": false
   },
   "categories": [

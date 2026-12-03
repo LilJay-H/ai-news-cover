@@ -350,3 +350,6 @@ nc-preset {
 .dfold.back:hover i { --fh: 1.18; filter: drop-shadow(-2px 3px 3px rgba(60, 45, 20, 0.22)); }
 #stage.night .dfold.front { display: none; } /* 深夜劝睡时不显示折角，免得和劝睡抢注意力 */
 .nolink { pointer-events: none; cursor: default; }
+/* 创意工坊无外链模式（html[data-links='off']）：纯 CSS 隐藏跳转按钮并关掉条目外链手势，无需运行期 DOM 扫描 */
+html[data-links='off'] :is(.more, .g-link, .p-link, .ff-more, .fk-more, .fd-more, #aihot-link, .sim-a, .gf-row .arr) { display: none !important; }
+html[data-links='off'] :is(.gd-rel, .gd-tr, .gdl-li, .p-sim, .tl-row, .rel-row, .p-li) { pointer-events: none !important; cursor: default !important; }

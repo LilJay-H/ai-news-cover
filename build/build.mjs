@@ -84,10 +84,8 @@ function writePWA(out) {
 function copyStatic(out, kind) {
   let html = readFileSync(join(root, 'src', 'index.html'), 'utf8');
   if (kind === 'web') html = html.replace('</head>', WEB_HEAD + '</head>');
-  // 创意工坊版：页面里不留任何外部网页入口
+  // 创意工坊版：页面里不留任何外部网页入口，外链控件由 html[data-links='off'] 样式统一隐藏
   if (kind === 'workshop') html = html.replace(/\s*<a id="aihot-link"[\s\S]*?<\/a>/, '');
-  // 无跳转特化：所有跳转入口（查看全部、阅读原文、日报跳转、右下角胶囊、行尾箭头）从一开始就不显示
-  if (kind === 'workshop') html = html.replace('</head>', '<style>.more,.g-link,.p-link,.ff-more,.fk-more,.fd-more,#aihot-link,.sim-a{display:none!important}</style></head>');
   writeFileSync(join(out, 'index.html'), html);
   if (kind === 'lively') {
     cpSync(join(root, 'host-files', 'lively'), out, { recursive: true });
